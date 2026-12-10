@@ -21,7 +21,7 @@ services:
       - key: ADMIN_NAME
         value: BCL Admin
       - key: CORS_ORIGINS
-        sync: true
+        value: https://bcl-arena-frontend.vercel.app/
       - key: CORS_ORIGIN_REGEX
         value: https://.*\.vercel\.app
       - key: CLOUDINARY_CLOUD_NAME
