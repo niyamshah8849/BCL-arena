@@ -1,3 +1,3 @@
 ﻿window.BCL_CONFIG = {
-    API_BASE: window.location.origin
+    API_BASE: "https://bcl-arena-v2-backend.onrender.com"
 };
