@@ -18,11 +18,25 @@ This gives you one public Vercel link for everyone, while Render hosts the API/D
 
 Create a Postgres DB and copy the connection string.
 
+### Supabase (important for Render)
+Use the **Pooler connection string** (IPv4), not the Direct connection.
+- Supabase Dashboard -> your project -> **Connect** (top bar)
+- Under connection string, choose **Session pooler** (recommended) or **Transaction pooler**
+- Copy the **URI** and replace `[YOUR-PASSWORD]`
+- It should look like:
+  - `postgresql://postgres.<project-ref>:[YOUR-PASSWORD]@aws-0-<region>.pooler.supabase.com:5432/postgres` (session pooler)
+  - or port `6543` for transaction pooler
+
+If you use Supabase **Direct connection** (`db.<ref>.supabase.co`), Render may fail with:
+`Network is unreachable` (IPv6). That means the DB host is resolving to IPv6 and Render can't reach it.
+
+### URL format
 Use a SQLAlchemy/psycopg-compatible URL format (recommended):
-- `postgresql+psycopg://USER:PASSWORD@HOST:5432/DBNAME`
+- `postgresql+psycopg://USER:PASSWORD@HOST:5432/DBNAME?sslmode=require`
 
 Notes:
 - If your provider gives `postgres://...` or `postgresql://...`, the backend now auto-normalizes it.
+- Keep `sslmode=require` for Supabase/cloud Postgres.
 - Do **not** use `localhost` / `127.0.0.1` on Render.
 
 ## 2) Deploy backend on Render
