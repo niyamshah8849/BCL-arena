@@ -200,28 +200,44 @@ def database_check():
 
     result = {
         "database_type": engine.dialect.name,
-        "teams": None,
-        "matches": None,
-        "tournaments": None
+        "expected_project": "lhbozhllfjkuccadunyr",
+        "configured_project_matches": (
+            engine.url.username == "postgres.lhbozhllfjkuccadunyr"
+        ),
     }
 
     with engine.connect() as conn:
         if engine.dialect.name == "postgresql":
+            result["database"] = conn.execute(
+                text("SELECT current_database()")
+            ).scalar()
+
             result["schema"] = conn.execute(
                 text("SELECT current_schema()")
             ).scalar()
 
-        result["teams"] = conn.execute(
-            text("SELECT COUNT(*) FROM teams")
-        ).scalar()
+            probe_exists = conn.execute(
+                text("""
+                    SELECT to_regclass(
+                        'public.bcl_connection_probe'
+                    ) IS NOT NULL
+                """)
+            ).scalar()
 
-        result["matches"] = conn.execute(
-            text("SELECT COUNT(*) FROM matches")
-        ).scalar()
+            result["probe_exists"] = probe_exists
 
-        result["tournaments"] = conn.execute(
-            text("SELECT COUNT(*) FROM tournaments")
-        ).scalar()
+            if probe_exists:
+                result["probe_marker"] = conn.execute(
+                    text("""
+                        SELECT marker
+                        FROM public.bcl_connection_probe
+                        WHERE id = 1
+                    """)
+                ).scalar()
+
+            for table in ["teams", "matches", "tournaments"]:
+                result[table] = conn.execute(
+                    text(f"SELECT COUNT(*) FROM public.{table}")
+                ).scalar()
 
     return result
-
