@@ -79,8 +79,12 @@ function statusBadge(status) {
   return `<span class="status-badge status-scheduled">Upcoming</span>`;
 }
 
-function teamBadge(name, shortName) {
+function teamBadge(name, shortName, logoUrl) {
   const txt = (shortName || name || '?').slice(0, 3).toUpperCase();
+  if (logoUrl) {
+    // Fall back to the team initials if the logo file is missing or fails to load.
+    return `<span class="team-badge team-logo"><img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(name || 'Team')} logo" data-initials="${escapeHtml(txt)}" onerror="this.onerror=null;this.parentElement.textContent=this.dataset.initials"></span>`;
+  }
   return `<span class="team-badge">${escapeHtml(txt)}</span>`;
 }
 

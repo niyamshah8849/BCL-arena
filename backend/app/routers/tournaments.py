@@ -62,7 +62,7 @@ def get_points(tournament_id: int, db: Session = Depends(get_db), _: Admin = Dep
         if not team:
             continue
         out.append(PointsRow(
-            team_id=team.id, team_name=team.name, short_name=team.short_name,
+            team_id=team.id, team_name=team.name, short_name=team.short_name, logo_url=team.logo_url,
             played=r.played, won=r.won, lost=r.lost, tied=r.tied, no_result=r.no_result,
             points=r.points, net_run_rate=r.net_run_rate, runs_for=r.runs_for, runs_against=r.runs_against
         ))

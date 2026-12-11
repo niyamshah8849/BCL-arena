@@ -41,7 +41,7 @@ function inningsCard(inn, isCurrent) {
     <div class="panel-header">
       <div>
         <div class="section-title fs-5">${escapeHtml(inn.batting_team_name)} <span class="text-muted fw-semibold">vs ${escapeHtml(inn.bowling_team_name)}</span></div>
-        <div class="section-sub">Innings ${inn.innings_no}${isCurrent ? ' • Current' : ''}</div>
+        <div class="section-sub">${inn.is_super_over ? `Super Over ${inn.super_over_round || ''}` : `Innings ${inn.innings_no}`}${isCurrent ? ' • Current' : ''}</div>
       </div>
       <div class="text-end">
         <div class="live-score-big" style="font-size:2rem;">${inn.runs}/${inn.wickets}</div>
@@ -89,7 +89,7 @@ function renderMatch(data) {
         <div class="d-flex justify-content-between align-items-start gap-3 flex-wrap mb-3">
           <div>
             <div class="small-muted mb-1">${escapeHtml(m.venue || 'Venue TBD')} ${m.start_time ? '• ' + escapeHtml(fmtDateTime(m.start_time)) : ''}</div>
-            <h1 class="h3 fw-bold mb-1" style="color:var(--bcl-navy);">${escapeHtml(m.team_a.name)} <span class="text-muted fw-semibold">vs</span> ${escapeHtml(m.team_b.name)}</h1>
+            <h1 class="h3 fw-bold mb-1 d-flex align-items-center gap-2" style="color:var(--bcl-navy);">${teamBadge(m.team_a.name, m.team_a.short_name, m.team_a.logo_url)} ${escapeHtml(m.team_a.name)} <span class="text-muted fw-semibold">vs</span> ${teamBadge(m.team_b.name, m.team_b.short_name, m.team_b.logo_url)} ${escapeHtml(m.team_b.name)}</h1>
             <div class="text-muted">${m.tournament_id ? 'Tournament match' : 'Match'} • ${m.overs_limit} overs</div>
           </div>
           <div class="text-end">
@@ -102,6 +102,7 @@ function renderMatch(data) {
           <div class="col-md-5">
             <div class="small-muted text-uppercase fw-bold">Score</div>
             <div class="live-score-big">${escapeHtml(scoreLine)}</div>
+            ${data.active_over_rule?.provisional ? `<div class="alert alert-warning py-2 mt-2">${escapeHtml(data.active_over_rule.mode)} · Result pending · Actual over runs: ${Number(data.active_over_rule.actual_runs||0)}${data.active_over_rule.target_runs ? ` / target ${Number(data.active_over_rule.target_runs)}` : ""}</div>` : ""}
             <div class="live-score-sub">${escapeHtml(overLine)}</div>
             ${m.result_text ? `<div class="mt-3 fw-semibold" style="color:var(--bcl-green);">${escapeHtml(m.result_text)}</div>` : ''}
           </div>

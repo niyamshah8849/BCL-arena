@@ -142,7 +142,9 @@ class Innings(Base):
     __tablename__ = "innings"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     match_id: Mapped[int] = mapped_column(ForeignKey("matches.id", ondelete="CASCADE"), index=True)
-    innings_no: Mapped[int] = mapped_column(Integer)  # 1 or 2
+    innings_no: Mapped[int] = mapped_column(Integer)  # 1/2 for match, then sequential Super Over innings
+    is_super_over: Mapped[bool] = mapped_column(Boolean, default=False)
+    super_over_round: Mapped[int | None] = mapped_column(Integer, nullable=True)
     batting_team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"))
     bowling_team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"))
     runs: Mapped[int] = mapped_column(Integer, default=0)

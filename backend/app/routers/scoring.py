@@ -6,7 +6,7 @@ from ..database import get_db
 from ..models import Admin, Match, Innings, Delivery, ExtraType
 from ..schemas import DeliveryCreate
 from ..auth import get_current_admin
-from ..scoring_engine import record_delivery, undo_last_delivery, rebuild_innings, _recalc_match_status, update_points_for_match
+from ..scoring_engine import record_delivery, undo_last_delivery, rebuild_innings, _recalc_match_status, update_points_for_match, start_super_over
 from ..websocket_manager import manager
 from .public import build_match_centre
 
@@ -41,12 +41,14 @@ async def add_delivery(match_id: int, payload: DeliveryCreate, db: Session = Dep
     db.refresh(match)
     await _broadcast(match_id, db)
 
-    inn_after = db.query(Innings).filter(Innings.match_id == match_id, Innings.innings_no == match.current_innings_no).first()
+    inn_after = db.query(Innings).filter(Innings.match_id == match_id, Innings.innings_no == payload.innings_no).first()
     balls_after = inn_after.overs_balls if inn_after else balls_before
     legal_delivery = payload.extra_type in ("none", "bye", "legbye")  # wides/noballs don't complete an over
     over_completed = bool(legal_delivery and balls_after > balls_before and balls_after % 6 == 0)
 
+    accepted = db.query(Delivery).filter(Delivery.innings_id == inn_after.id).order_by(Delivery.seq.desc()).first() if inn_after else None
     return {
+        "accepted_wicket": bool(accepted and accepted.is_wicket),
         "ok": True,
         "status": match.status,
         "current_innings_no": match.current_innings_no,
@@ -81,6 +83,18 @@ async def rebuild_match(match_id: int, db: Session = Depends(get_db), _: Admin =
     return {"ok": True}
 
 
+@router.post("/{match_id}/super-over")
+async def begin_super_over(match_id: int, payload: dict, db: Session = Depends(get_db), _: Admin = Depends(get_current_admin)):
+    try:
+        batting_first_team_id = int(payload.get("batting_first_team_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Choose which team bats first in the Super Over.")
+    match = start_super_over(db, match_id, batting_first_team_id)
+    db.commit()
+    await _broadcast(match_id, db)
+    return {"ok": True, "current_innings_no": match.current_innings_no, "result_text": match.result_text}
+
+
 @router.post("/{match_id}/over-rule")
 async def set_over_rule(match_id: int, payload: dict, db: Session = Depends(get_db), _: Admin = Depends(get_current_admin)):
     match = db.get(Match, match_id)
@@ -99,6 +113,8 @@ async def set_over_rule(match_id: int, payload: dict, db: Session = Depends(get_
 
     # Remove any existing rule marker for this same over start (so re-select works)
     existing = db.execute(select(Delivery).where(Delivery.innings_id == innings.id).order_by(Delivery.seq.asc())).scalars().all()
+    if any(not (d.commentary or "").startswith("BCL_RULE:") and d.over_no == innings.overs_balls // 6 for d in existing):
+        raise HTTPException(status_code=400, detail="Over already started.")
     for d in existing:
         if (d.commentary or "").startswith("BCL_RULE:") and d.over_no == ((innings.overs_balls // 6) + 1):
             db.delete(d)

@@ -76,6 +76,45 @@ def ensure_innings(db: Session, match: Match) -> Innings:
     return inn
 
 
+def innings_limit_balls(match: Match, innings: Innings) -> int:
+    """A Super Over is one six-ball over; normal innings use the match limit."""
+    return 6 if innings.is_super_over else match.overs_limit * 6
+
+
+def start_super_over(db: Session, match_id: int, batting_first_team_id: int) -> Match:
+    """Open the next tied-match Super Over. Its reply innings is created automatically."""
+    match = _get_match_or_404(db, match_id)
+    if batting_first_team_id not in (match.team_a_id, match.team_b_id):
+        raise HTTPException(status_code=400, detail="Super Over batting team must be one of the match teams.")
+    inn1 = _get_innings(db, match.id, 1)
+    inn2 = _get_innings(db, match.id, 2)
+    if not (inn1.is_completed and inn2.is_completed and inn1.runs == inn2.runs):
+        raise HTTPException(status_code=400, detail="A Super Over is available only after a tied completed match.")
+    super_rows = db.execute(select(Innings).where(Innings.match_id == match.id, Innings.is_super_over == True).order_by(Innings.innings_no)).scalars().all()  # noqa: E712
+    if super_rows:
+        last_round = max(row.super_over_round or 0 for row in super_rows)
+        last = [row for row in super_rows if row.super_over_round == last_round]
+        if len(last) < 2 or not all(row.is_completed for row in last):
+            raise HTTPException(status_code=400, detail="Finish the active Super Over before starting another.")
+        if last[0].runs != last[1].runs:
+            raise HTTPException(status_code=400, detail="The last Super Over already has a winner.")
+        round_no = last_round + 1
+    else:
+        round_no = 1
+    bowling_team_id = match.team_b_id if batting_first_team_id == match.team_a_id else match.team_a_id
+    existing_numbers = db.execute(select(Innings.innings_no).where(Innings.match_id == match.id)).scalars().all()
+    next_no = max(existing_numbers or [0]) + 1
+    db.add(Innings(match_id=match.id, innings_no=next_no, batting_team_id=batting_first_team_id,
+                   bowling_team_id=bowling_team_id, is_super_over=True, super_over_round=round_no))
+    match.current_innings_no = next_no
+    match.status = MatchStatus.live
+    match.winner_team_id = None
+    match.is_manual_override = False
+    match.result_text = f"Super Over {round_no} started"
+    db.flush()
+    return match
+
+
 def _get_or_create_batting(db: Session, innings_id: int, player_id: int) -> BattingScore:
     row = db.execute(
         select(BattingScore).where(BattingScore.innings_id == innings_id, BattingScore.player_id == player_id)
@@ -162,7 +201,7 @@ def rebuild_innings(db: Session, match: Match, innings: Innings) -> None:
             # Base runs were NOT added during target over.
             target = target_hour_target_runs or 0
             if target > 0 and target_hour_runs >= target:
-                runs += (target_hour_runs * 2)  # achieved => double
+                runs += (target * 2)  # achieved => double
             # not achieved => add nothing (no runs counted), and no minus runs in this over
         active_over_rule = None
         active_over_start_balls = None
@@ -291,7 +330,7 @@ def rebuild_innings(db: Session, match: Match, innings: Innings) -> None:
             close_active_over()
 
     # If innings ended mid-over (all out / innings complete) close any active rule window
-    if active_over_rule and active_over_start_balls is not None:
+    if active_over_rule and active_over_start_balls is not None and (wickets >= (2 if innings.is_super_over else 9) or legal_balls >= innings_limit_balls(match, innings)):
         close_active_over()
 
     innings.runs = runs
@@ -304,11 +343,11 @@ def rebuild_innings(db: Session, match: Match, innings: Innings) -> None:
     innings.extras_total = wides + noballs + byes + legbyes
 
     # completion/target logic
-    overs_limit_balls = match.overs_limit * 6
+    overs_limit_balls = innings_limit_balls(match, innings)
     innings_complete = False
-    if wickets >= 10 or legal_balls >= overs_limit_balls:
+    if wickets >= (2 if innings.is_super_over else 9) or legal_balls >= overs_limit_balls:
         innings_complete = True
-    if innings.innings_no == 2 and innings.target is not None and runs >= innings.target:
+    if innings.innings_no == 2 and innings.target is not None and runs >= innings.target and active_over_rule not in ("MAGIC_OVER", "TARGET_HOUR"):
         innings_complete = True
     innings.is_completed = innings_complete
 
@@ -369,28 +408,68 @@ def _recalc_match_status(db: Session, match: Match) -> None:
         if inn2 and inn2.target is None:
             inn2.target = inn1.runs + 1
 
-    # determine result
+    # Settle the regular match first. A level score deliberately remains live so an
+    # administrator can start Super Over scoring rather than being locked out.
     if inn2 and inn2.is_completed:
-        match.status = MatchStatus.completed
         batting2 = inn2.batting_team_id
         batting1 = inn1.batting_team_id if inn1 else None
         if inn2.runs >= (inn2.target or 0):
+            match.status = MatchStatus.completed
             match.winner_team_id = batting2
-            wickets_left = 10 - inn2.wickets
+            wickets_left = 9 - inn2.wickets
             team = db.get(Team, batting2)
             match.result_text = f"{team.name} won by {wickets_left} wicket{'s' if wickets_left != 1 else ''}"
         elif inn1 and inn2.runs < inn1.runs:
+            match.status = MatchStatus.completed
             match.winner_team_id = batting1
             runs_margin = inn1.runs - inn2.runs
             team = db.get(Team, batting1)
             match.result_text = f"{team.name} won by {runs_margin} run{'s' if runs_margin != 1 else ''}"
         else:
+            match.status = MatchStatus.live
             match.winner_team_id = None
-            match.result_text = "Match tied"
-        update_points_for_match(db, match)
+            match.result_text = "Match tied — start a Super Over to decide the winner"
+        if match.status == MatchStatus.completed:
+            match.is_manual_override = False
+            update_points_for_match(db, match)
     elif inn1 and inn1.is_completed and inn2 is None:
         # first innings just completed; stay live awaiting 2nd
         match.status = MatchStatus.live
+
+    # Super Overs are stored as sequential innings after the regular two innings.
+    # When the first side's over ends, create the reply with a chase target. A tied
+    # pair remains live and offers the next round; any difference is final.
+    super_rows = db.execute(select(Innings).where(Innings.match_id == match.id, Innings.is_super_over == True).order_by(Innings.innings_no)).scalars().all()  # noqa: E712
+    if super_rows:
+        round_no = max(row.super_over_round or 0 for row in super_rows)
+        current_round = [row for row in super_rows if row.super_over_round == round_no]
+        if len(current_round) == 1 and current_round[0].is_completed:
+            first = current_round[0]
+            other = first.bowling_team_id
+            existing_numbers = db.execute(select(Innings.innings_no).where(Innings.match_id == match.id)).scalars().all()
+            next_no = max(existing_numbers or [0]) + 1
+            reply = Innings(match_id=match.id, innings_no=next_no, batting_team_id=other,
+                            bowling_team_id=first.batting_team_id, target=first.runs + 1,
+                            is_super_over=True, super_over_round=round_no)
+            db.add(reply)
+            match.current_innings_no = next_no
+            match.status = MatchStatus.live
+            match.result_text = f"Super Over {round_no}: {db.get(Team, other).name} need {reply.target}"
+        elif len(current_round) >= 2 and current_round[1].is_completed:
+            first, second = current_round[0], current_round[1]
+            if first.runs == second.runs:
+                match.status = MatchStatus.live
+                match.winner_team_id = None
+                match.result_text = f"Super Over {round_no} tied — start another Super Over"
+            else:
+                winner_id = first.batting_team_id if first.runs > second.runs else second.batting_team_id
+                margin = abs(first.runs - second.runs)
+                winner = db.get(Team, winner_id)
+                match.status = MatchStatus.completed
+                match.winner_team_id = winner_id
+                match.is_manual_override = False
+                match.result_text = f"{winner.name} won Super Over {round_no} by {margin} run{'s' if margin != 1 else ''}"
+                update_points_for_match(db, match)
 
     db.flush()
 
@@ -399,7 +478,11 @@ def update_points_for_match(db: Session, match: Match) -> None:
     """Rebuild tournament standings from completed matches (win=2, tie/no result=1)."""
     if not match.tournament_id:
         return
-    t_id = match.tournament_id
+    rebuild_tournament_points(db, match.tournament_id)
+
+
+def rebuild_tournament_points(db: Session, t_id: int) -> None:
+    """Recompute all tournament standings rows from completed matches."""
     rows = db.execute(select(TournamentTeam).where(TournamentTeam.tournament_id == t_id)).scalars().all()
     by_team = {r.team_id: r for r in rows}
 
@@ -425,8 +508,8 @@ def update_points_for_match(db: Session, match: Match) -> None:
         b.played += 1
         # NRR: if all out before overs limit, use full allotted overs
         limit_balls = m.overs_limit * 6
-        a_balls = limit_balls if inn1.wickets >= 10 and inn1.overs_balls < limit_balls else max(inn1.overs_balls, 1)
-        b_balls = limit_balls if inn2.wickets >= 10 and inn2.overs_balls < limit_balls else max(inn2.overs_balls, 1)
+        a_balls = limit_balls if inn1.wickets >= 9 and inn1.overs_balls < limit_balls else max(inn1.overs_balls, 1)
+        b_balls = limit_balls if inn2.wickets >= 9 and inn2.overs_balls < limit_balls else max(inn2.overs_balls, 1)
         a.runs_for += inn1.runs
         a.overs_faced_balls += a_balls
         a.runs_against += inn2.runs
@@ -472,13 +555,42 @@ def record_delivery(db: Session, match_id: int, payload) -> Match:
     if payload.innings_no != innings.innings_no:
         raise HTTPException(status_code=400, detail=f"Current innings is {innings.innings_no}.")
 
+    # Enforce batter eligibility on the server as well as in the dropdowns. This
+    # prevents a dismissed player being reselected through a stale browser tab or
+    # a direct API request.
+    batting_ids = [pid for pid in (payload.batsman_id, payload.non_striker_id) if pid is not None]
+    if len(batting_ids) != len(set(batting_ids)):
+        raise HTTPException(status_code=400, detail="Striker and non-striker must be different players.")
+    for player_id in batting_ids:
+        player = db.get(Player, player_id)
+        if not player or player.team_id != innings.batting_team_id or not player.is_active:
+            raise HTTPException(status_code=400, detail="Selected batter is not available for this innings.")
+        score = db.execute(select(BattingScore).where(BattingScore.innings_id == innings.id, BattingScore.player_id == player_id)).scalar_one_or_none()
+        if score and score.is_out:
+            raise HTTPException(status_code=400, detail="This player is already OUT. Please select another player.")
+    if payload.bowler_id:
+        bowler = db.get(Player, payload.bowler_id)
+        if not bowler or bowler.team_id != innings.bowling_team_id or not bowler.is_active:
+            raise HTTPException(status_code=400, detail="Selected bowler is not available for this innings.")
+    if payload.is_wicket:
+        dismissed = payload.dismissed_player_id or payload.batsman_id
+        if dismissed not in batting_ids:
+            raise HTTPException(status_code=400, detail="The dismissed player must be the current striker or non-striker.")
+
     # determine next seq and over/ball position based on existing deliveries
     existing = db.execute(select(Delivery).where(Delivery.innings_id == innings.id).order_by(Delivery.seq.asc())).scalars().all()
-    seq = len(existing) + 1
+    seq = max((d.seq for d in existing), default=0) + 1
     legal_balls = sum(1 for d in existing if legal_ball(d.extra_type))
     over_no = legal_balls // 6
     ball_in_over = (legal_balls % 6) + 1  # the legal-ball count this ball will be (for legal) / current within over display
 
+    if not payload.batsman_id or not payload.bowler_id:
+        raise HTTPException(status_code=400, detail="Select striker and bowler.")
+    if not innings.is_super_over and innings.wickets >= 8:
+        if payload.non_striker_id or payload.runs_off_bat not in (0, 2, 4, 6, 10):
+            raise HTTPException(status_code=400, detail="Last man standing: no non-striker or odd batting runs.")
+    elif not payload.non_striker_id:
+        raise HTTPException(status_code=400, detail="Select both active batters.")
     # normalize extra runs
     extra_runs = payload.extra_runs
     if payload.extra_type in (ExtraType.wide, ExtraType.noball) and extra_runs == 0:
@@ -492,16 +604,21 @@ def record_delivery(db: Session, match_id: int, payload) -> Match:
         extra_runs = 0
 
     # Free-hit rule (basic local): after a no-ball, next ball is a free hit.
-    prev = existing[-1] if existing else None
-    was_free_hit = bool(getattr(prev, "is_free_hit", False)) if prev else False
-    is_free_hit_delivery = bool(payload.is_free_hit) or (prev.extra_type == ExtraType.noball if prev else False)
+    is_free_hit_delivery = False
+    for prior in existing:
+        if (prior.commentary or "").startswith("BCL_RULE:"):
+            continue
+        if prior.extra_type == ExtraType.noball:
+            is_free_hit_delivery = True
+        elif legal_ball(prior.extra_type):
+            is_free_hit_delivery = False
 
     # On a free hit delivery, only run out is allowed (basic enforcement)
     is_wicket = payload.is_wicket
     wicket_type = payload.wicket_type
     dismissed_player_id = payload.dismissed_player_id
     fielder_name = payload.fielder_name
-    if is_free_hit_delivery and is_wicket:
+    if (is_free_hit_delivery or payload.extra_type == ExtraType.noball) and is_wicket:
         wt = (wicket_type or "").strip().lower()
         if wt != "run out":
             is_wicket = False
@@ -533,6 +650,34 @@ def record_delivery(db: Session, match_id: int, payload) -> Match:
     rebuild_innings(db, match, innings)
     _recalc_match_status(db, match)
     return match
+
+
+def auto_declare_result(db: Session, match: Match) -> bool:
+    """Declare from recorded regular-innings scores; return False when not enough data exists."""
+    inn1 = db.execute(select(Innings).where(Innings.match_id == match.id, Innings.innings_no == 1)).scalar_one_or_none()
+    inn2 = db.execute(select(Innings).where(Innings.match_id == match.id, Innings.innings_no == 2)).scalar_one_or_none()
+    if not inn1 or not inn2:
+        return False
+    match.is_manual_override = False
+    if inn1.runs == inn2.runs:
+        match.winner_team_id = None
+        match.status = MatchStatus.live
+        match.result_text = "Match tied — start a Super Over to decide the winner"
+        return True
+    if inn2.runs > inn1.runs:
+        winner_id = inn2.batting_team_id
+        wickets_left = 9 - inn2.wickets
+        margin = f"{wickets_left} wicket{'s' if wickets_left != 1 else ''}"
+    else:
+        winner_id = inn1.batting_team_id
+        margin_runs = inn1.runs - inn2.runs
+        margin = f"{margin_runs} run{'s' if margin_runs != 1 else ''}"
+    winner = db.get(Team, winner_id)
+    match.winner_team_id = winner_id
+    match.status = MatchStatus.completed
+    match.result_text = f"{winner.name} won by {margin}"
+    update_points_for_match(db, match)
+    return True
 
 
 def undo_last_delivery(db: Session, match_id: int) -> Match:
@@ -630,6 +775,7 @@ def compute_live_metrics(db: Session, match: Match) -> dict:
     legal_balls = 0
     current_rule = None
     current_rule_start = None
+    raw_over_runs = 0
     for d in deliveries:
         if (d.commentary or "").startswith("BCL_RULE:"):
             try:
@@ -637,9 +783,12 @@ def compute_live_metrics(db: Session, match: Match) -> dict:
                 if payload.get("type") == "OVER_RULE_START":
                     current_rule = payload
                     current_rule_start = legal_balls
+                    raw_over_runs = 0
             except Exception:
                 pass
             continue
+        if current_rule is not None:
+            raw_over_runs += delivery_total_runs(d)
         if legal_ball(d.extra_type):
             legal_balls += 1
             if current_rule_start is not None and legal_balls >= current_rule_start + 6:
@@ -652,6 +801,8 @@ def compute_live_metrics(db: Session, match: Match) -> dict:
                 "mode": current_rule.get("mode"),
                 "target_runs": current_rule.get("target_runs"),
                 "over_no": (current_rule_start // 6) + 1,
+                "actual_runs": raw_over_runs,
+                "provisional": current_rule.get("mode") in ("MAGIC_OVER", "TARGET_HOUR"),
             }
     return {"crr": crr, "rrr": rrr, "target": target, "active_over_rule": active_over_rule}
 

@@ -5,7 +5,7 @@ from ..database import get_db
 from ..models import Match, Team, Tournament, Admin, Innings, Delivery, MatchStatus
 from ..schemas import MatchCreate, MatchOut, TossUpdate, MatchManualUpdate
 from ..auth import get_current_admin
-from ..scoring_engine import ensure_innings, update_points_for_match
+from ..scoring_engine import ensure_innings, update_points_for_match, auto_declare_result
 from ..websocket_manager import manager
 from .public import build_match_centre
 
@@ -68,7 +68,7 @@ async def set_toss(match_id: int, payload: TossUpdate, db: Session = Depends(get
         raise HTTPException(status_code=400, detail="Toss winner must be one of the match teams")
     m.toss_winner_team_id = payload.toss_winner_team_id
     m.toss_decision = payload.toss_decision
-    m.batting_first_team_id = payload.batting_first_team_id
+    m.batting_first_team_id = payload.toss_winner_team_id if payload.toss_decision == "bat" else (m.team_b_id if payload.toss_winner_team_id == m.team_a_id else m.team_a_id)
     if m.status == MatchStatus.scheduled:
         m.status = MatchStatus.live
     ensure_innings(db, m)
@@ -85,15 +85,23 @@ async def manual_update(match_id: int, payload: MatchManualUpdate, db: Session =
     if not m:
         raise HTTPException(status_code=404, detail="Match not found")
     data = payload.model_dump(exclude_unset=True)
+    if "winner_team_id" in data and data["winner_team_id"] is not None and data["winner_team_id"] not in (m.team_a_id, m.team_b_id):
+        raise HTTPException(status_code=400, detail="Manual winner must be one of the match teams")
+    explicit_override = bool(data.get("is_manual_override")) or "winner_team_id" in data or bool((data.get("result_text") or "").strip())
     for k, v in data.items():
         setattr(m, k, v)
+    # Mark completed normally means calculate from the score, not trust a manual
+    # choice. Explicit result/winner updates remain the clearly marked fallback.
+    if data.get("status") == MatchStatus.completed and not explicit_override:
+        if not auto_declare_result(db, m):
+            raise HTTPException(status_code=400, detail="Record both innings before automatically completing this match, or use a manual override.")
     # If admin declares a result/winner but doesn't specify status, close the match.
     result_text = (data.get("result_text") or "").strip() if "result_text" in data else (m.result_text or "").strip()
     if "status" not in data:
         if ("winner_team_id" in data and data.get("winner_team_id")) or ("result_text" in data and result_text):
             m.status = MatchStatus.completed
     # If status is set to completed and no result text given, keep existing/default.
-    if "status" in data or "winner_team_id" in data or "result_text" in data:
+    if explicit_override:
         m.is_manual_override = True
     db.commit()
     if m.tournament_id:

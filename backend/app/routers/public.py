@@ -54,6 +54,7 @@ def build_match_centre(db: Session, match_id: int) -> MatchCentre:
             runs=inn.runs, wickets=inn.wickets, overs=overs_str(inn.overs_balls), overs_balls=inn.overs_balls,
             extras_total=inn.extras_total, extras_wides=inn.extras_wides, extras_noballs=inn.extras_noballs,
             extras_byes=inn.extras_byes, extras_legbyes=inn.extras_legbyes, target=inn.target, is_completed=inn.is_completed,
+            is_super_over=inn.is_super_over, super_over_round=inn.super_over_round,
             batting=batting, bowling=bowling
         ))
 
@@ -140,7 +141,7 @@ def tournament_points(tournament_id: int, db: Session = Depends(get_db)):
         if not team:
             continue
         out.append(PointsRow(
-            team_id=team.id, team_name=team.name, short_name=team.short_name,
+            team_id=team.id, team_name=team.name, short_name=team.short_name, logo_url=team.logo_url,
             played=r.played, won=r.won, lost=r.lost, tied=r.tied, no_result=r.no_result,
             points=r.points, net_run_rate=r.net_run_rate, runs_for=r.runs_for, runs_against=r.runs_against
         ).model_dump())

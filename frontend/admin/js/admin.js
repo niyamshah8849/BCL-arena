@@ -72,6 +72,10 @@ function setImagePreview(previewId, nameId, url, label) {
   const nameEl = qs('#' + nameId);
   if (!img || !nameEl) return;
   if (url) {
+    img.onerror = () => {
+      img.style.display = 'none';
+      nameEl.textContent = 'Image not found';
+    };
     img.src = url;
     img.style.display = 'block';
     nameEl.textContent = label || 'Selected photo';
@@ -109,7 +113,7 @@ function leaderboardTableHtml(rows) {
           ${rows.map((r,i)=>`
             <tr>
               <td>${i+1}</td>
-              <td class="fw-semibold">${esc(r.team_name)}</td>
+              <td class="fw-semibold"><div class="d-flex align-items-center gap-2">${teamBadge(r.team_name, r.short_name, r.logo_url)}<span>${esc(r.team_name)}</span></div></td>
               <td class="num">${r.played ?? 0}</td>
               <td class="num">${r.won ?? 0}</td>
               <td class="num">${r.lost ?? 0}</td>
@@ -143,7 +147,7 @@ async function loadDashboard() {
           <thead><tr><th>Match</th><th>Status</th><th>Venue</th><th>Start</th><th>Result</th><th></th></tr></thead>
           <tbody>${recent.map(m => `
             <tr>
-              <td class="fw-semibold">${esc(m.team_a.name)} <span class="text-muted">vs</span> ${esc(m.team_b.name)}</td>
+              <td class="fw-semibold"><div class="d-flex align-items-center gap-2 flex-wrap">${teamBadge(m.team_a.name, m.team_a.short_name, m.team_a.logo_url)}${esc(m.team_a.name)} <span class="text-muted">vs</span> ${teamBadge(m.team_b.name, m.team_b.short_name, m.team_b.logo_url)}${esc(m.team_b.name)}</div></td>
               <td>${statusBadge(m.status)}</td>
               <td class="small text-muted">${esc(m.venue || 'TBD')}</td>
               <td class="small text-muted">${esc(fmtDT(m.start_time))}</td>
@@ -185,8 +189,8 @@ function editTeam(id) {
   setImagePreview('teamLogoPreview', 'teamLogoFileName', t.logo_url || '', t.logo_url ? 'Current logo' : 'No photo selected');
 }
 async function deleteTeam(id) {
-  if (!confirm('Delete this team? Players in it may also be removed.')) return;
-  try { await adminFetch(`/api/admin/teams/${id}`, { method: 'DELETE' }); showAlert('Team deleted.'); await loadTeams(); }
+  if (!confirm('Delete this team? Its players and any matches it played will also be deleted. This cannot be undone.')) return;
+  try { await adminFetch(`/api/admin/teams/${id}`, { method: 'DELETE' }); showAlert('Team deleted.'); await loadTeams(); await Promise.all([loadPlayers(), loadMatches(), loadTournaments()]); }
   catch (e) { showAlert(e.message, 'danger'); }
 }
 function renderTeams() {
@@ -194,7 +198,8 @@ function renderTeams() {
   qs('#teamsList').innerHTML = `<div class="table-responsive"><table class="table table-bcl align-middle mb-0">
     <thead><tr><th>Team</th><th>Short</th><th>City</th><th></th></tr></thead>
     <tbody>${state.teams.map(t => `<tr>
-      <td class="fw-semibold">${esc(t.name)}</td><td>${esc(t.short_name)}</td><td class="text-muted">${esc(t.city || '—')}</td>
+      <td><div class="d-flex align-items-center gap-2">${teamBadge(t.name, t.short_name, t.logo_url)}<span class="fw-semibold">${esc(t.name)}</span></div></td>
+      <td>${esc(t.short_name)}</td><td class="text-muted">${esc(t.city || '—')}</td>
       <td class="text-end"><button class="btn btn-sm btn-light border me-1" onclick="editTeam(${t.id})">Edit</button><button class="btn btn-sm btn-outline-danger" onclick="deleteTeam(${t.id})">Delete</button></td>
     </tr>`).join('')}</tbody></table></div>`;
 }
@@ -217,14 +222,14 @@ async function deletePlayer(id) {
 }
 function renderPlayers() {
   const list = state.players;
-  const teamName = (id) => state.teams.find(t => t.id === id)?.name || id;
+  const teamOf = (id) => state.teams.find(t => t.id === id);
   if (!list.length) { qs('#playersList').innerHTML = '<div class="text-muted">No players found.</div>'; return; }
   qs('#playersList').innerHTML = `<div class="table-responsive"><table class="table table-bcl align-middle mb-0">
     <thead><tr><th>Name</th><th>Team</th><th>Role</th><th>#</th><th></th></tr></thead>
-    <tbody>${list.map(p => `<tr>
-      <td class="fw-semibold">${esc(p.name)}</td><td class="text-muted">${esc(teamName(p.team_id))}</td><td>${esc(p.role || '—')}</td><td>${p.jersey_number ?? '—'}</td>
+    <tbody>${list.map(p => { const team = teamOf(p.team_id); return `<tr>
+      <td class="fw-semibold">${esc(p.name)}</td><td class="text-muted"><span class="d-inline-flex align-items-center gap-2">${team ? teamBadge(team.name, team.short_name, team.logo_url) : ''}${esc(team?.name || p.team_id)}</span></td><td>${esc(p.role || '—')}</td><td>${p.jersey_number ?? '—'}</td>
       <td class="text-end"><button class="btn btn-sm btn-light border me-1" onclick="editPlayer(${p.id})">Edit</button><button class="btn btn-sm btn-outline-danger" onclick="deletePlayer(${p.id})">Delete</button></td>
-    </tr>`).join('')}</tbody></table></div>`;
+    </tr>`; }).join('')}</tbody></table></div>`;
 }
 async function loadPlayers() {
   const teamId = qs('#playersTeamFilter')?.value;
@@ -368,8 +373,10 @@ function renderScoring() {
 
   const batTeamId = inn ? inn.batting_team_id : m.batting_first_team_id;
   const bowlTeamId = inn ? inn.bowling_team_id : (m.batting_first_team_id === m.team_a_id ? m.team_b_id : m.team_a_id);
-  const batPlayers = state.scorePlayers[batTeamId] || [];
-  const bowlPlayers = state.scorePlayers[bowlTeamId] || [];
+  const batPlayers = (state.scorePlayers[batTeamId] || []).filter(p=>p.is_active !== false);
+  const bowlPlayers = (state.scorePlayers[bowlTeamId] || []).filter(p=>p.is_active !== false);
+  const dismissedIds = new Set((inn?.batting || []).filter(b => b.is_out).map(b => Number(b.player_id)));
+  const availableBatPlayers = batPlayers.filter(p => !dismissedIds.has(Number(p.id)));
   const scoreLine = inn ? `${inn.runs}/${inn.wickets}` : '0/0';
   const oversLine = inn ? `${inn.overs} ov` : '0.0 ov';
 
@@ -382,6 +389,7 @@ function renderScoring() {
               <div>
                 <div class="small-muted">${esc(m.team_a.name)} vs ${esc(m.team_b.name)}</div>
                 <div class="live-score-big">${esc(scoreLine)}</div>
+                ${data.active_over_rule?.provisional ? `<div class="alert alert-warning py-2 mt-2">${esc(data.active_over_rule.mode)} · Result pending settlement · Actual over runs: ${Number(data.active_over_rule.actual_runs||0)}${data.active_over_rule.target_runs ? ` / target ${Number(data.active_over_rule.target_runs)}` : ""}</div>` : ""}
                 <div class="live-score-sub">${esc(oversLine)} • ${m.overs_limit} ov limit ${data.target ? '• Target ' + data.target : ''}</div>
                 <div class="small-muted mt-1">Run Rate (CRR): <strong>${data.current_run_rate != null ? Number(data.current_run_rate).toFixed(2) : '-'}</strong>${data.required_run_rate != null ? ` &nbsp;|&nbsp; Req RR: <strong>${Number(data.required_run_rate).toFixed(2)}</strong>` : ''}</div>
               </div>
@@ -406,15 +414,17 @@ function renderScoring() {
               <button class="btn btn-sm btn-outline-danger" onclick="undoBall()"><i class="bi bi-arrow-counterclockwise me-1"></i>Undo last ball</button>
               <button class="btn btn-sm btn-outline-navy" onclick="rebuildMatch()"><i class="bi bi-tools me-1"></i>Rebuild score</button>
               <button class="btn btn-sm btn-outline-navy" onclick="setMatchStatus('live')">Mark live</button>
-              <button class="btn btn-sm btn-outline-navy" onclick="setMatchStatus('completed')">Mark completed</button>
+              <button class="btn btn-sm btn-outline-navy" onclick="setMatchStatus('completed')">Mark completed (auto result)</button>
             </div>
             <div class="mt-3">
-              <label class="form-label">Manual result note</label>
-              <div class="d-flex gap-2">
+              <label class="form-label">Manual result override</label>
+              <div class="d-flex gap-2 flex-wrap">
                 <input class="form-control form-control-sm" id="manualResultText" placeholder="e.g. Team A won by 5 wickets" value="${esc(m.result_text || '')}">
+                <select class="form-select form-select-sm" id="manualWinner" style="max-width:180px"><option value="">No winner / tie</option><option value="${m.team_a_id}" ${m.winner_team_id === m.team_a_id ? 'selected' : ''}>${esc(m.team_a.name)}</option><option value="${m.team_b_id}" ${m.winner_team_id === m.team_b_id ? 'selected' : ''}>${esc(m.team_b.name)}</option></select>
                 <button class="btn btn-sm btn-navy" onclick="saveManualResult()">Save</button>
               </div>
-              <div class="small-muted mt-2">Overs limit: <strong>${m.overs_limit}</strong> (use "Overs" button to change).</div>
+              <div class="small-muted mt-2">Automatic scoring has priority when you mark complete. Saving here is a clearly marked manual override. Overs limit: <strong>${m.overs_limit}</strong>.</div>
+              ${m.status !== 'completed' && (m.result_text || '').toLowerCase().includes('tied') ? `<div class="mt-3 d-flex gap-2 flex-wrap align-items-center"><select class="form-select form-select-sm" id="superOverBatFirst" style="max-width:220px"><option value="${m.team_a_id}">${esc(m.team_a.name)} bats first</option><option value="${m.team_b_id}">${esc(m.team_b.name)} bats first</option></select><button class="btn btn-sm btn-warning" onclick="startSuperOver()">Start Super Over</button></div>` : ''}
             </div>
           </div>
         </div>
@@ -441,11 +451,11 @@ function renderScoring() {
             <div class="row g-2 mb-3">
               <div class="col-md-4">
                 <label class="form-label">Striker</label>
-                <select class="form-select" id="scoreStriker">${playerOptions(batPlayers, 'Select striker')}</select>
+                <select class="form-select" id="scoreStriker">${playerOptions(availableBatPlayers, 'Select striker')}</select>
               </div>
               <div class="col-md-4">
                 <label class="form-label">Non-striker</label>
-                <select class="form-select" id="scoreNonStriker">${playerOptions(batPlayers, 'Select non-striker')}</select>
+                <select class="form-select" id="scoreNonStriker">${playerOptions(availableBatPlayers, 'Select non-striker')}</select>
               </div>
               <div class="col-md-4">
                 <label class="form-label">Bowler</label>
@@ -557,9 +567,29 @@ async function submitToss() {
 
 function selectedPlayers() {
   const striker = qs('#scoreStriker')?.value ? parseInt(qs('#scoreStriker').value, 10) : null;
-  const nonStriker = qs('#scoreNonStriker')?.value ? parseInt(qs('#scoreNonStriker').value, 10) : null;
+  const lastMan = state.scoreData?.innings?.find(i=>i.innings_no===state.scoreData.match.current_innings_no)?.wickets >= 8;
+  const nonStriker = !lastMan && qs('#scoreNonStriker')?.value ? parseInt(qs('#scoreNonStriker').value, 10) : null;
   const bowler = qs('#scoreBowler')?.value ? parseInt(qs('#scoreBowler').value, 10) : null;
   return { striker, nonStriker, bowler };
+}
+
+// The striker and non-striker must always be two different players.
+// Hide/disable the player picked in one dropdown from the other dropdown.
+function syncBatterOptions() {
+  const strikerSel = qs('#scoreStriker');
+  const nonSel = qs('#scoreNonStriker');
+  if (!strikerSel || !nonSel) return;
+
+  [[strikerSel, nonSel], [nonSel, strikerSel]].forEach(([sel, other]) => {
+    const taken = other.value;
+    Array.from(sel.options).forEach(opt => {
+      if (!opt.value) return; // keep the placeholder selectable
+      const isTaken = !!taken && opt.value === taken;
+      opt.disabled = isTaken;
+      opt.hidden = isTaken;
+    });
+    if (sel.value && sel.value === taken) sel.value = '';
+  });
 }
 
 function saveScoreSelections() {
@@ -583,14 +613,28 @@ function toggleFreeHit() {
 
 function restoreScoreSelections() {
   const s = state.scoreSelections || {};
-  if (s.striker && qs('#scoreStriker')) qs('#scoreStriker').value = String(s.striker);
-  if (s.nonStriker && qs('#scoreNonStriker')) qs('#scoreNonStriker').value = String(s.nonStriker);
-  if (s.bowler && qs('#scoreBowler')) qs('#scoreBowler').value = String(s.bowler);
-
-  // Auto-select sensible defaults if nothing selected (makes manual scoring "just work")
   const strikerSel = qs('#scoreStriker');
   const nonSel = qs('#scoreNonStriker');
   const bowlSel = qs('#scoreBowler');
+  if (s.striker && strikerSel) strikerSel.value = String(s.striker);
+  if (s.nonStriker && nonSel) nonSel.value = String(s.nonStriker);
+  if (s.bowler && bowlSel) bowlSel.value = String(s.bowler);
+
+  // Never allow the same player as both striker and non-striker.
+  if (strikerSel && nonSel && strikerSel.value && strikerSel.value === nonSel.value) {
+    nonSel.value = '';
+    state.scoreSelections.nonStriker = null;
+  }
+
+  // Auto-select sensible defaults if nothing selected (makes manual scoring "just work")
+  if (strikerSel && s.striker && !strikerSel.value) {
+    state.scoreSelections.striker = null;
+    showAlert('This player is already OUT. Please select another player.', 'warning');
+  }
+  if (nonSel && s.nonStriker && !nonSel.value) {
+    state.scoreSelections.nonStriker = null;
+    showAlert('This player is already OUT. Please select another player.', 'warning');
+  }
   if (strikerSel && !strikerSel.value && strikerSel.options.length > 1) strikerSel.value = strikerSel.options[1].value;
   if (nonSel && !nonSel.value && nonSel.options.length > 2) nonSel.value = nonSel.options[2].value;
   // Do NOT auto-select bowler if an over just completed; force user to choose next bowler.
@@ -603,6 +647,9 @@ function restoreScoreSelections() {
   // If wicket fell, clear the dismissed batsman slot so admin selects a new batsman.
   if (state.forceNewBatter === 'striker' && strikerSel) strikerSel.value = '';
   if (state.forceNewBatter === 'non_striker' && nonSel) nonSel.value = '';
+
+  // Hide the already-selected batter in the opposite dropdown.
+  syncBatterOptions();
 
   // Keep selections in sync when user changes dropdowns
   [strikerSel, nonSel, bowlSel].forEach(sel => {
@@ -621,6 +668,7 @@ function restoreScoreSelections() {
           state.forceNewBatter = null;
           sel.classList.remove('border-danger');
         }
+        syncBatterOptions();
         saveScoreSelections();
       });
     }
@@ -703,7 +751,10 @@ function shouldSwapStrikeForDelivery(payload) {
   return false;
 }
 
+let deliverySaving = false;
 async function postDelivery(payload) {
+  if (deliverySaving) return;
+  deliverySaving = true;
   const { m } = getScoreContext();
   saveScoreSelections();
   try {
@@ -718,7 +769,7 @@ async function postDelivery(payload) {
 
     // Determine wicket replacement slot before any strike swap
     let newBatterSlot = null;
-    if (payload.is_wicket) {
+    if (res.accepted_wicket) {
       const sel = state.scoreSelections || {};
       if (payload.dismissed_player_id && sel.nonStriker && payload.dismissed_player_id === sel.nonStriker) {
         newBatterSlot = 'non_striker';
@@ -745,8 +796,7 @@ async function postDelivery(payload) {
     // Auto free-hit next ball after a no-ball (basic local rule)
     if (payload.extra_type === 'noball') {
       state.nextBallFreeHit = true;
-    } else {
-      // consume manual/auto free-hit after the delivery
+    } else if (!["wide", "deadball"].includes(payload.extra_type)) {
       state.nextBallFreeHit = false;
     }
 
@@ -758,7 +808,7 @@ async function postDelivery(payload) {
     await loadScoreMatch(m.id);
     // Refresh dashboard in background so leaderboard/stats update after each ball/match progress.
     loadDashboard().catch(() => {});
-  } catch (e) { showAlert(e.message, 'danger'); }
+  } catch (e) { showAlert(e.message, 'danger'); } finally { deliverySaving = false; }
 }
 
 function ensureBowlerSelectedForNewOver() {
@@ -812,6 +862,7 @@ function ensureBatterSelectedAfterWicket() {
 }
 
 async function scoreRun(runs) {
+  if (state.scoreData?.innings?.find(i=>i.innings_no===state.scoreData.match.current_innings_no)?.wickets >= 8 && runs % 2) { showAlert("Last man standing: odd runs not allowed", "warning"); return; }
   const { m } = getScoreContext();
   const { striker, nonStriker, bowler } = selectedPlayers();
   if (!striker || !bowler) { showAlert('Select striker and bowler first (top of scoring panel).', 'warning'); return; }
@@ -1047,6 +1098,8 @@ async function saveManualResult() {
   const { m } = getScoreContext();
   const result_text = qs('#manualResultText').value.trim();
   const payload = { result_text, is_manual_override: true };
+  const winnerRaw = qs('#manualWinner')?.value;
+  if (winnerRaw) payload.winner_team_id = parseInt(winnerRaw, 10);
   // If a result is declared, close the live match automatically.
   if (result_text) payload.status = 'completed';
   try {
@@ -1055,6 +1108,20 @@ async function saveManualResult() {
     await loadScoreMatch(m.id);
     await loadMatches();
     await loadDashboard();
+  } catch (e) { showAlert(e.message, 'danger'); }
+}
+
+async function startSuperOver() {
+  const { m } = getScoreContext();
+  const batting_first_team_id = parseInt(qs('#superOverBatFirst')?.value, 10);
+  if (!batting_first_team_id) { showAlert('Choose the team batting first in the Super Over.', 'warning'); return; }
+  try {
+    await adminFetch(`/api/admin/matches/${m.id}/super-over`, { method: 'POST', body: JSON.stringify({ batting_first_team_id }) });
+    showAlert('Super Over started. Score the first six-ball innings.', 'success');
+    state.forceNewBatter = null;
+    state.scoreSelections = {};
+    await loadScoreMatch(m.id);
+    await loadMatches();
   } catch (e) { showAlert(e.message, 'danger'); }
 }
 
@@ -1183,7 +1250,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       team_b_id: parseInt(qs('#mTeamB').value, 10),
       venue: qs('#mVenue').value.trim() || null,
       start_time: qs('#mStart').value ? new Date(qs('#mStart').value).toISOString() : null,
-      overs_limit: parseInt(qs('#mOvers').value, 10) || 20
+      overs_limit: parseInt(qs('#mOvers').value, 10) || 9
     };
     try {
       await adminFetch('/api/admin/matches', { method: 'POST', body: JSON.stringify(payload) });

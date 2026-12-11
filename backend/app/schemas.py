@@ -105,6 +105,7 @@ class PointsRow(BaseModel):
     team_id: int
     team_name: str
     short_name: str
+    logo_url: Optional[str] = None
     played: int
     won: int
     lost: int
@@ -123,7 +124,7 @@ class MatchCreate(BaseModel):
     team_b_id: int
     venue: Optional[str] = None
     start_time: Optional[datetime] = None
-    overs_limit: int = 20
+    overs_limit: int = 9
 
 
 class TossUpdate(BaseModel):
@@ -150,6 +151,7 @@ class MatchOut(BaseModel):
     current_innings_no: int
     result_text: Optional[str] = None
     winner_team_id: Optional[int] = None
+    is_manual_override: bool = False
     team_a: TeamOut
     team_b: TeamOut
 
@@ -165,11 +167,12 @@ class MatchManualUpdate(BaseModel):
     overs_limit: Optional[int] = Field(default=None, ge=1, le=90)
     current_over_mode: Optional[Literal['normal','power','magic','target']] = None
     current_over_target: Optional[int] = Field(default=None, ge=1, le=100)
+    is_manual_override: Optional[bool] = None
 
 
 # ---------- Scoring ----------
 class DeliveryCreate(BaseModel):
-    innings_no: int = Field(ge=1, le=2)
+    innings_no: int = Field(ge=1, le=50)
     batsman_id: Optional[int] = None
     non_striker_id: Optional[int] = None
     bowler_id: Optional[int] = None
@@ -247,6 +250,8 @@ class InningsOut(BaseModel):
     extras_legbyes: int
     target: Optional[int] = None
     is_completed: bool
+    is_super_over: bool = False
+    super_over_round: Optional[int] = None
     batting: List[ScorecardBatting] = []
     bowling: List[ScorecardBowling] = []
 

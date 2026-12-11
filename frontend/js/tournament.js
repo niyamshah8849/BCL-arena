@@ -15,7 +15,7 @@ function pointsTable(rows) {
           ${rows.map((r, i) => `
             <tr>
               <td>${i + 1}</td>
-              <td class="fw-semibold">${escapeHtml(r.team_name)} <span class="text-muted small">(${escapeHtml(r.short_name)})</span></td>
+              <td class="fw-semibold"><div class="d-flex align-items-center gap-2">${teamBadge(r.team_name, r.short_name, r.logo_url)}<span>${escapeHtml(r.team_name)} <span class="text-muted small">(${escapeHtml(r.short_name)})</span></span></div></td>
               <td class="num">${r.played}</td>
               <td class="num">${r.won}</td>
               <td class="num">${r.lost}</td>
@@ -34,7 +34,7 @@ function matchRow(m) {
     <a class="text-decoration-none" href="/match.html?id=${m.id}">
       <div class="d-flex justify-content-between align-items-center gap-3 py-3 border-bottom flex-wrap">
         <div>
-          <div class="fw-semibold text-dark">${escapeHtml(m.team_a.name)} <span class="text-muted">vs</span> ${escapeHtml(m.team_b.name)}</div>
+          <div class="fw-semibold text-dark d-flex align-items-center gap-2">${teamBadge(m.team_a.name, m.team_a.short_name, m.team_a.logo_url)} ${escapeHtml(m.team_a.name)} <span class="text-muted">vs</span> ${teamBadge(m.team_b.name, m.team_b.short_name, m.team_b.logo_url)} ${escapeHtml(m.team_b.name)}</div>
           <div class="small text-muted">${escapeHtml(m.venue || 'Venue TBD')} ${m.start_time ? '• ' + escapeHtml(fmtDateTime(m.start_time)) : ''}</div>
         </div>
         <div class="text-end">
@@ -81,7 +81,7 @@ async function loadTournament() {
           <div class="panel h-100">
             <div class="panel-header"><h2 class="section-title fs-5 mb-0">Teams</h2></div>
             <div class="panel-body">
-              ${data.teams.length ? `<div class="d-flex flex-wrap gap-2">${data.teams.map(tm => `<span class="badge rounded-pill text-bg-light border px-3 py-2 text-dark">${escapeHtml(tm.name)}</span>`).join('')}</div>` : '<div class="text-muted">No teams assigned yet.</div>'}
+              ${data.teams.length ? `<div class="d-flex flex-wrap gap-2">${data.teams.map(tm => `<span class="d-inline-flex align-items-center gap-2 rounded-pill border bg-white px-3 py-2 text-dark fw-semibold">${teamBadge(tm.name, tm.short_name, tm.logo_url)}${escapeHtml(tm.name)}</span>`).join('')}</div>` : '<div class="text-muted">No teams assigned yet.</div>'}
             </div>
           </div>
         </div>

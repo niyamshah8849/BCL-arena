@@ -14,11 +14,11 @@ function matchCard(m) {
           ${statusBadge(m.status)}
         </div>
         <div class="team-row">
-          <div class="team-name">${teamBadge(m.team_a.name, m.team_a.short_name)}<span>${escapeHtml(m.team_a.name)}</span></div>
+          <div class="team-name">${teamBadge(m.team_a.name, m.team_a.short_name, m.team_a.logo_url)}<span>${escapeHtml(m.team_a.name)}</span></div>
           <div class="score ${m.current_innings_no ? '' : 'muted'}">${m.status !== 'scheduled' ? escapeHtml(score) : ''}</div>
         </div>
         <div class="team-row">
-          <div class="team-name">${teamBadge(m.team_b.name, m.team_b.short_name)}<span>${escapeHtml(m.team_b.name)}</span></div>
+          <div class="team-name">${teamBadge(m.team_b.name, m.team_b.short_name, m.team_b.logo_url)}<span>${escapeHtml(m.team_b.name)}</span></div>
           <div class="score muted">${m.status === 'scheduled' ? '<span class="small">vs</span>' : ''}</div>
         </div>
         ${m.status !== 'scheduled' && m.current_run_rate != null ? `<div class="small text-muted mt-1"><i class="bi bi-speedometer2 me-1"></i>Run rate: <span class="fw-semibold text-dark">${Number(m.current_run_rate).toFixed(2)}</span></div>` : ''}
@@ -81,7 +81,7 @@ function leaderboardTable(rows) {
           ${rows.map((r, i) => `
             <tr>
               <td>${i + 1}</td>
-              <td class="fw-semibold">${escapeHtml(r.team_name)} <span class="text-muted small">(${escapeHtml(r.short_name || '-')})</span></td>
+              <td class="fw-semibold"><div class="d-flex align-items-center gap-2">${teamBadge(r.team_name, r.short_name, r.logo_url)}<span>${escapeHtml(r.team_name)} <span class="text-muted small">(${escapeHtml(r.short_name || '-')})</span></span></div></td>
               <td class="num">${r.played ?? 0}</td>
               <td class="num">${r.won ?? 0}</td>
               <td class="num">${r.lost ?? 0}</td>

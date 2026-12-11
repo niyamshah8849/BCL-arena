@@ -2,7 +2,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from .config import settings
 from .database import engine, Base, SessionLocal
 from .models import Admin
@@ -47,30 +47,50 @@ def _ensure_admin_user():
 def _init_db():
     # Create tables on startup (simple for this project; migrations can be added later)
     Base.metadata.create_all(bind=engine)
-    _ensure_sqlite_schema_compat()
+    _ensure_schema_compat()
     _ensure_admin_user()
 
 
-def _ensure_sqlite_schema_compat():
-    """Lightweight SQLite compatibility patch for existing local DBs (no migrations)."""
-    if not settings.database_url.startswith("sqlite"):
-        return
-    with engine.begin() as conn:
-        # deliveries columns
-        dcols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(deliveries)").fetchall()]
-        if dcols and "is_free_hit" not in dcols:
-            conn.exec_driver_sql("ALTER TABLE deliveries ADD COLUMN is_free_hit BOOLEAN NOT NULL DEFAULT 0")
-        if dcols and "over_mode" not in dcols:
-            conn.exec_driver_sql("ALTER TABLE deliveries ADD COLUMN over_mode VARCHAR(20) NOT NULL DEFAULT 'normal'")
-        if dcols and "over_target" not in dcols:
-            conn.exec_driver_sql("ALTER TABLE deliveries ADD COLUMN over_target INTEGER")
+def _ensure_schema_compat():
+    """Lightweight compatibility patch for existing DBs (no migrations).
 
-        # matches columns
-        mcols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(matches)").fetchall()]
-        if mcols and "current_over_mode" not in mcols:
-            conn.exec_driver_sql("ALTER TABLE matches ADD COLUMN current_over_mode VARCHAR(20) NOT NULL DEFAULT 'normal'")
-        if mcols and "current_over_target" not in mcols:
-            conn.exec_driver_sql("ALTER TABLE matches ADD COLUMN current_over_target INTEGER")
+    Adds columns introduced after the initial schema for both SQLite and
+    PostgreSQL installations, so older databases keep working after upgrades.
+    """
+    from sqlalchemy import inspect
+
+    additions = {
+        "deliveries": [
+            ("is_free_hit", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("over_mode", "VARCHAR(20) NOT NULL DEFAULT 'normal'"),
+            ("over_target", "INTEGER"),
+        ],
+        "innings": [
+            ("is_super_over", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("super_over_round", "INTEGER"),
+        ],
+        "matches": [
+            ("current_over_mode", "VARCHAR(20) NOT NULL DEFAULT 'normal'"),
+            ("current_over_target", "INTEGER"),
+        ],
+    }
+
+    inspector = inspect(engine)
+    existing_tables = set(inspector.get_table_names())
+    dialect = engine.dialect.name
+    with engine.begin() as conn:
+        for table, columns in additions.items():
+            if table not in existing_tables:
+                continue
+            actual = {col["name"] for col in inspector.get_columns(table)}
+            for name, ddl in columns:
+                if name in actual:
+                    continue
+                if dialect == "sqlite":
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+                else:
+                    # PostgreSQL (and most other dialects) support IF NOT EXISTS.
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {name} {ddl}")
 
 
 app = FastAPI(title=settings.app_name, version="1.0.0")
@@ -107,6 +127,7 @@ app.include_router(uploads.router)
 
 
 @app.get("/api/health")
+@app.get("/health", include_in_schema=False)
 def health():
     return {"ok": True, "app": settings.app_name}
 
@@ -120,7 +141,33 @@ if FRONTEND_DIR.exists():
     app.mount("/vendor", StaticFiles(directory=str(FRONTEND_DIR / "vendor")), name="vendor")
     uploads_dir = FRONTEND_DIR / "uploads"
     uploads_dir.mkdir(parents=True, exist_ok=True)
-    app.mount("/uploads", StaticFiles(directory=str(uploads_dir)), name="uploads")
+
+    missing_image_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+        '<rect width="64" height="64" rx="10" fill="#f6f8fb"/>'
+        '<circle cx="32" cy="26" r="10" fill="#dbe5ef"/>'
+        '<path d="M16 56c0-9 7-15 16-15s16 6 16 15" fill="#dbe5ef"/>'
+        "</svg>"
+    )
+
+    @app.get("/uploads/{filename}", include_in_schema=False)
+    def uploaded_file(filename: str):
+        # Serve locally stored uploads, with a friendly placeholder for stale
+        # references (e.g. images uploaded on another host) instead of a 404.
+        safe_name = Path(filename).name
+        file_path = (uploads_dir / safe_name).resolve()
+        if file_path.is_file() and file_path.parent == uploads_dir.resolve():
+            return FileResponse(str(file_path))
+        return Response(
+            content=missing_image_svg,
+            media_type="image/svg+xml",
+            headers={"Cache-Control": "public, max-age=300"},
+        )
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    @app.get("/favicon.svg", include_in_schema=False)
+    def favicon():
+        return FileResponse(str(FRONTEND_DIR / "favicon.svg"), media_type="image/svg+xml")
 
     @app.get("/")
     def index():

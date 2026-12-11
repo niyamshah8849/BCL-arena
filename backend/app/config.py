@@ -14,10 +14,14 @@ class Settings(BaseSettings):
     # http://localhost:8000,http://127.0.0.1:8000,https://your-app.vercel.app
     cors_origins: str = "http://localhost:8000,http://127.0.0.1:8000"
     # Optional regex for preview domains (e.g. https://.*\.vercel\.app)
-    cors_origin_regex: str = r"https://.*\.vercel\.app"
+    cors_origin_regex: str = ""
 
-    admin_email: str = "technical123@gmail.com"
+    admin_email: str = ""
     admin_password: str = ""
+    supabase_url: str = ""
+    supabase_service_key: str = ""
+    supabase_bucket: str = "bcl-images"
+
     admin_name: str = "BCL Admin"
 
     @property

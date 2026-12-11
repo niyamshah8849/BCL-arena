@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from ..auth import get_current_admin
 from ..models import Admin
+from ..config import settings
+import httpx
 
 router = APIRouter(prefix="/api/admin/uploads", tags=["uploads"])
 
@@ -47,6 +49,16 @@ async def upload_image(file: UploadFile = File(...), _: Admin = Depends(get_curr
     if len(data) > 5 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="Image too large (max 5MB)")
     name = f"{uuid4().hex}{suffix}"
+
+    if settings.supabase_url and settings.supabase_service_key:
+        base = settings.supabase_url.rstrip('/') + '/storage/v1'
+        object_path = f"{settings.supabase_bucket}/{name}"
+        mime = {'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.gif':'image/gif'}[suffix]
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.post(f"{base}/object/{object_path}", content=data, headers={"Authorization": f"Bearer {settings.supabase_service_key}", "apikey": settings.supabase_service_key, "Content-Type": mime, "x-upsert": "false"})
+        if not response.is_success:
+            raise HTTPException(status_code=502, detail="Supabase image upload failed")
+        return {"ok": True, "url": f"{base}/object/public/{object_path}", "filename": file.filename}
 
     # Preferred for Render/Railway/Fly: Cloudinary (free tier, persistent public URLs)
     if _cloudinary_enabled():

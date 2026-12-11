@@ -80,6 +80,8 @@ body {
   display:inline-flex; align-items:center; justify-content:center; font-size:.7rem; font-weight:800; border:1px solid #dbe7f3;
   flex: 0 0 30px;
 }
+.team-badge.team-logo { overflow:hidden; background:#fff; border:1px solid #e5e7eb; }
+.team-badge.team-logo img { width:100%; height:100%; object-fit:contain; display:block; }
 .score { font-weight: 800; color: var(--bcl-navy); font-variant-numeric: tabular-nums; }
 .score.muted { color: #7a8a9a; font-weight: 600; }
 .result-line { font-size: .85rem; color: var(--bcl-green); font-weight: 600; margin-top: .5rem; min-height: 1.2em; }
@@ -213,3 +215,11 @@ img { max-width: 100%; }
   .table-bcl th, .table-bcl td { white-space: nowrap; }
   .team-row .score { flex-shrink: 0; }
 }
+
+/* Responsive tournament polish */
+body { background: #f3f6fa; }
+.panel { border-radius: 16px; box-shadow: 0 4px 18px #0b2a4a0c; }
+.score-btn { min-height: 52px; font-weight: 700; touch-action: manipulation; }
+.form-select,.form-control { min-height: 44px; }
+img { max-width: 100%; }
+@media(max-width: 576px) { .panel-body { padding: 12px; } .live-score-big { font-size: clamp(2rem, 10vw, 3rem); } .table-responsive { overflow-x: auto; } .score-btn { min-height: 54px; } .row > * { min-width: 0; } }
