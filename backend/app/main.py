@@ -193,3 +193,35 @@ if FRONTEND_DIR.exists():
     def admin_index_page():
         return FileResponse(str(FRONTEND_DIR / "admin" / "index.html"))
 
+@app.get("/api/database-check")
+def database_check():
+    from sqlalchemy import text
+    from .database import engine
+
+    result = {
+        "database_type": engine.dialect.name,
+        "teams": None,
+        "matches": None,
+        "tournaments": None
+    }
+
+    with engine.connect() as conn:
+        if engine.dialect.name == "postgresql":
+            result["schema"] = conn.execute(
+                text("SELECT current_schema()")
+            ).scalar()
+
+        result["teams"] = conn.execute(
+            text("SELECT COUNT(*) FROM teams")
+        ).scalar()
+
+        result["matches"] = conn.execute(
+            text("SELECT COUNT(*) FROM matches")
+        ).scalar()
+
+        result["tournaments"] = conn.execute(
+            text("SELECT COUNT(*) FROM tournaments")
+        ).scalar()
+
+    return result
+
